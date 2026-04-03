@@ -22,6 +22,8 @@ type ToolSettings = {
     PlaywrightTestArgs & PlaywrightTestOptions,
     PlaywrightWorkerArgs & PlaywrightWorkerOptions
   >;
+  /** When true, include CUA (coordinate-based) tools suitable for advanced models */
+  cua?: boolean;
 };
 
 // Only wrap tools with Axiom instrumentation when Axiom is configured
@@ -154,6 +156,15 @@ export function getAItools(page: Page, settings?: ToolSettings) {
           withSnapshot(playwrightTools.mouseMove.bind(playwrightTools), args),
       }),
     ),
+    // Coordinate-based convenience click for CUA-capable models
+    browser_click_coordinate: maybeWrapTool(
+      "browser_click_coordinate",
+      tool({
+        description: "Click on a specific (x,y) coordinate on the page",
+        inputSchema: playwrightTools.clickAtSchema,
+        execute: async (args) => withSnapshot(playwrightTools.clickAt.bind(playwrightTools), args as any),
+      }),
+    ),
     browser_mouse_down: maybeWrapTool(
       "browser_mouse_down",
       tool({
@@ -251,11 +262,15 @@ class PlaywrightTools {
 
   constructor(page: Page, settings: ToolSettings = {}) {
     const { currentStep, abortController } = settings;
+    // Flag to indicate CUA mode is enabled on the tools instance
+    this.cuaEnabled = !!settings.cua;
 
     this.page = page;
     this.currentStep = currentStep;
     this.abortController = abortController;
   }
+
+  private cuaEnabled: boolean = false;
 
   public async getSnapshot() {
     const snapshot = await this.page.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT });
@@ -408,6 +423,34 @@ class PlaywrightTools {
   public async mouseMove({ x, y }: z.infer<typeof this.mouseMoveSchema>) {
     await this.page.mouse.move(x, y);
     return { success: true };
+  }
+
+  public clickAtSchema = z.object({
+    x: z.number().describe("x-coordinate to click at"),
+    y: z.number().describe("y-coordinate to click at"),
+    button: z
+      .enum(["left", "right", "middle"])
+      .optional()
+      .describe("Mouse button to click with"),
+    reasoning: z.string().describe("A quick one-line reasoning behind this action"),
+    doesActionAdvanceUsTowardsGoal: z
+      .boolean()
+      .describe(
+        '"true" indicates high confidence that this action will advance us towards the goal. "false" indicates low confidence and could be an AI hallucination.',
+      ),
+  });
+
+  public async clickAt({ x, y, button }: z.infer<typeof this.clickAtSchema>) {
+    // For coordinate-based clicks we use low-level mouse APIs
+    await this.page.mouse.click(x, y, { button: (button as any) ?? "left" });
+
+    // Coordinate-based actions are not cacheable by locator; still record minimal cache info
+    this.pendingCacheData = {
+      action: "click",
+      description: `click@${x},${y}`,
+    };
+
+    return { success: true, x, y };
   }
 
   public mouseDownSchema = z.object({

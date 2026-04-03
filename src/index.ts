@@ -360,6 +360,7 @@ export const runSteps = async ({
       currentStep: step,
       abortController,
       test,
+      cua: isCuaEnabled(),
     });
 
     logger.debug(`Executing Step: ${step.description}`);
@@ -580,6 +581,7 @@ export const runUserFlow = async ({
 
   const { tools } = getAItools(page, {
     abortController,
+    cua: isCuaEnabled(),
   });
 
   try {
