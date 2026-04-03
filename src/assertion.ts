@@ -1,6 +1,6 @@
 import { generateObject, generateText, ModelMessage } from "ai";
 import { z } from "zod";
-import { getModelId, getConfig } from "./config";
+import { getModelId } from "./config";
 import { ASSERTION_MODEL_TIMEOUT, THINKING_BUDGET_DEFAULT } from "./constants";
 import { logger } from "./logger";
 import { resolveModel } from "./models";
@@ -71,9 +71,7 @@ export const assert = async ({
           },
         ];
 
-    const useCua = getConfig().ai?.cuaMode ?? false;
-
-    const includeSnapshot = !images && !useCua;
+    const includeSnapshot = !images;
 
     const basePrompt = `
 You are an AI-powered QA Agent designed to test web applications.
@@ -183,26 +181,6 @@ Never hallucinate. Be truthful and if you are not sure, use a low confidence sco
       return object;
     };
 
-    // CUA assertion function (used when CUA mode is enabled). Uses the configured 'cua' model.
-    const getCUAAssertion = async (): Promise<AssertionResult> => {
-      const { object } = await generateObject({
-        model: resolveModel(getModelId("cua")),
-        temperature: 0,
-        providerOptions: thinkingEnabled
-          ? {
-              google: {
-                thinkingConfig: {
-                  thinkingBudget: THINKING_BUDGET_DEFAULT,
-                },
-              },
-            }
-          : undefined,
-        messages,
-        schema: assertionSchema,
-      });
-
-      return object;
-    };
 
     // Arbiter function using Gemini 2.5 Pro with thinking enabled
     const getArbiterDecision = async (
@@ -289,7 +267,7 @@ Please carefully review the evidence (screenshot and accessibility snapshot (whe
         // Run both models in parallel for speed optimization
         const [claudeResult, secondaryResult] = await Promise.all([
           withTimeout(getClaudeAssertion(), ASSERTION_MODEL_TIMEOUT),
-          withTimeout(useCua ? getCUAAssertion() : getGeminiAssertion(), ASSERTION_MODEL_TIMEOUT),
+          withTimeout(getGeminiAssertion(), ASSERTION_MODEL_TIMEOUT),
         ]);
 
         // Check if models disagree on assertionPassed

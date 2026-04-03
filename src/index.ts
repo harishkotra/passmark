@@ -39,7 +39,7 @@ import {
   replacePlaceholders,
   resolveEmailPlaceholders,
 } from "./data-cache";
-import { getConfig, getModelId } from "./config";
+import { getConfig, getModelId, isCuaEnabled, getCuaModels } from "./config";
 import { extractDataWithAI } from "./extract";
 import { logger } from "./logger";
 import { resolveModel } from "./models";
@@ -372,9 +372,14 @@ export const runSteps = async ({
       );
     }
 
-    const model = resolveModel(getModelId("stepExecution"));
+    let modelId = getModelId("stepExecution");
+    if (isCuaEnabled()) {
+      const cuaModels = getCuaModels();
+      if (cuaModels.length > 0) modelId = cuaModels[0];
+    }
+    const model = resolveModel(modelId);
     logger.debug(
-      `Using model: ${getModelId("stepExecution")} for step execution / gateway: ${getConfig().ai?.gateway ?? "none"}`,
+      `Using model: ${modelId} for step execution / gateway: ${getConfig().ai?.gateway ?? "none"}`,
     );
 
     try {
@@ -564,10 +569,14 @@ export const runUserFlow = async ({
 }: UserFlowOptions) => {
   const abortController = new AbortController();
 
-  const model =
-    effort === "low"
-      ? resolveModel(getModelId("userFlowLow"))
-      : resolveModel(getModelId("userFlowHigh"));
+  let userFlowModelId = effort === "low" ? getModelId("userFlowLow") : getModelId("userFlowHigh");
+  if (isCuaEnabled()) {
+    const cua = getCuaModels();
+    if (cua.length > 0) {
+      userFlowModelId = cua[0];
+    }
+  }
+  const model = resolveModel(userFlowModelId);
 
   const { tools } = getAItools(page, {
     abortController,

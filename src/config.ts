@@ -24,8 +24,6 @@ export type ModelConfig = {
   assertionSecondary?: string;
   /** Model for assertion arbiter. Default: google/gemini-3.1-pro-preview */
   assertionArbiter?: string;
-  /** Model for optional CUA mode. Default: google/gemini-3-flash */
-  cua?: string;
   /** Model for data extraction, wait conditions, and lightweight tasks. Default: google/gemini-2.5-flash */
   utility?: string;
 };
@@ -37,7 +35,6 @@ export const DEFAULT_MODELS: Required<ModelConfig> = {
   assertionPrimary: "anthropic/claude-haiku-4.5",
   assertionSecondary: "google/gemini-3-flash",
   assertionArbiter: "google/gemini-3.1-pro-preview",
-  cua: "google/gemini-3-flash",
   utility: "google/gemini-2.5-flash",
 };
 
@@ -45,8 +42,12 @@ type Config = {
   email?: EmailProvider;
   ai?: {
     gateway?: AIGateway;
-    /** When true, enables CUA mode which prefers the CUA model for some AI tasks */
-    cuaMode?: boolean;
+    /** Configuration for CUA (computer-use assistant) models. */
+    cua?: {
+      enabled?: boolean;
+      /** Ordered list of model identifiers to prefer for CUA-capable interactions */
+      models?: string[];
+    };
     models?: ModelConfig;
   };
   /** Base path for file uploads. Default: "./uploads" */
@@ -88,6 +89,17 @@ export function getConfig(): Config {
  */
 export function getModelId(key: keyof ModelConfig): string {
   return getConfig().ai?.models?.[key] ?? DEFAULT_MODELS[key];
+}
+
+/** Returns configured CUA models or an empty array when not configured. */
+export function getCuaModels(): string[] {
+  return getConfig().ai?.cua?.models ?? [];
+}
+
+/** Returns true when CUA is explicitly enabled and at least one CUA model is configured. */
+export function isCuaEnabled(): boolean {
+  const cua = getConfig().ai?.cua;
+  return !!(cua?.enabled && Array.isArray(cua.models) && cua.models.length > 0);
 }
 
 /** @internal Reset config to empty state. Used for testing only. */
