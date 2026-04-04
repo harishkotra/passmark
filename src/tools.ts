@@ -7,6 +7,7 @@ import { getConfig } from "./config";
 import { axiomEnabled } from "./instrumentation";
 import { logger } from "./logger";
 import { LOCATOR_ACTION_TIMEOUT, SNAPSHOT_TIMEOUT, STOP_DELAY } from "./constants";
+import { verifyActionEffect } from "./utils";
 import {
   PlaywrightTestArgs,
   PlaywrightTestOptions,
@@ -442,15 +443,99 @@ class PlaywrightTools {
 
   public async clickAt({ x, y, button }: z.infer<typeof this.clickAtSchema>) {
     // For coordinate-based clicks we use low-level mouse APIs
-    await this.page.mouse.click(x, y, { button: (button as any) ?? "left" });
+    const snapshotBefore = await this.getSnapshot();
 
-    // Coordinate-based actions are not cacheable by locator; still record minimal cache info
+    // Minimal pending cache data - updated later if a locator-based fallback is found
     this.pendingCacheData = {
       action: "click",
       description: `click@${x},${y}`,
     };
 
-    return { success: true, x, y };
+    try {
+      await this.page.mouse.click(x, y, { button: (button as any) ?? "left" });
+
+      // Verify the action had an observable effect; if not, we'll fall back below
+      await verifyActionEffect(this.page, "click", snapshotBefore);
+
+      return {
+        success: true,
+        x,
+        y,
+        confidence: 0.9,
+        metadata: { method: "coordinate" },
+      };
+    } catch (err) {
+      // Attempt robust locator-based fallback: check for nearest aria-ref around the point
+      try {
+        const ariaRef = await this.page.evaluate(
+          ({ x, y }: { x: number; y: number }) => {
+            const el = document.elementFromPoint(x, y) as HTMLElement | null;
+            if (!el) return null;
+            let cur: HTMLElement | null = el;
+            while (cur) {
+              if (cur.hasAttribute("aria-ref")) return cur.getAttribute("aria-ref");
+              cur = cur.parentElement;
+            }
+            return null;
+          },
+          { x, y },
+        );
+
+        if (ariaRef) {
+          const locator = this.page.locator(`aria-ref=${ariaRef}`);
+          await locator.click({ timeout: LOCATOR_ACTION_TIMEOUT });
+          // Update cache info with reliable locator
+          this.pendingCacheData = {
+            action: "click",
+            description: `click@${x},${y}`,
+            locator: `aria-ref=${ariaRef}`,
+          };
+
+          // Verify effect after fallback
+          await verifyActionEffect(this.page, "click", snapshotBefore);
+
+          return {
+            success: true,
+            x,
+            y,
+            confidence: 0.75,
+            metadata: { method: "coordinate", fallback: "aria-ref", ariaRef },
+          };
+        }
+
+        // As a last resort, try invoking elementFromPoint click via evaluate
+        const clicked = await this.page.evaluate(
+          ({ x, y }: { x: number; y: number }) => {
+            const el = document.elementFromPoint(x, y) as HTMLElement | null;
+            if (!el) return false;
+            (el as HTMLElement).click();
+            return true;
+          },
+          { x, y },
+        );
+
+        if (clicked) {
+          await verifyActionEffect(this.page, "click", snapshotBefore);
+          return {
+            success: true,
+            x,
+            y,
+            confidence: 0.6,
+            metadata: { method: "coordinate", fallback: "elementFromPoint" },
+          };
+        }
+      } catch (fallbackErr) {
+        // swallow fallback errors and return failure below
+      }
+
+      return {
+        success: false,
+        x,
+        y,
+        confidence: 0.1,
+        metadata: { method: "coordinate", error: String(err) },
+      };
+    }
   }
 
   public mouseDownSchema = z.object({
